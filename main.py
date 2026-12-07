@@ -24,7 +24,9 @@ def main():
         t_max=config.TEMP_MAX,
         window_size=config.WINDOW_SIZE,
         sample_interval_min=config.SAMPLE_INTERVAL_MIN,
-        alert_horizon_min=config.ALERT_HORIZON_MIN
+        alert_horizon_min=config.ALERT_HORIZON_MIN,
+        salto_orvalho=config.DEWPOINT_JUMP_C,
+        amostras_mantidas=config.WINDOW_KEEP_ON_AIR_CHANGE
     )
 
     intervalo_ms = config.SAMPLE_INTERVAL_SEC * 1000
@@ -54,7 +56,7 @@ def main():
 
         # Predição temperatura DS18B20
         if temp is not None:
-            predictor.adicionar_leitura(temp)
+            predictor.adicionar_leitura(temp, temp_amb, umid)
             res = predictor.avaliacao()
 
             # Salva no CSV local dentro da Flash do ESP32
@@ -66,7 +68,8 @@ def main():
             print(f"[{ciclo:03d}] {ts} | Temp: {temp:.2f}°C | "
                   f"Status: {res['tipo']} | Taxa: {res.get('taxa_variacao_min')} | "
                   f"TTV: {res.get('ttv_min')} | Proj({config.ALERT_HORIZON_MIN:.0f}min): "
-                  f"{res.get('temp_projetada')} | Janela: {len(predictor.window)}/{config.WINDOW_SIZE}")
+                  f"{res.get('temp_projetada')} | Td: {res.get('ponto_orvalho')} | "
+                  f"Spread: {res.get('spread')} | TrocaAr: {res.get('troca_ar')} | Janela: {len(predictor.window)}/{config.WINDOW_SIZE}")
 
             # Regra de negócio: só liga o 4G se houver violação prevista ou real
             # if res.get("alerta"):

@@ -2,7 +2,7 @@ import os
 
 import config
 
-CABECALHO = "timestamp,tipo,alerta,temp_atual,temp_projetada,taxa_variacao_min,ttv_min\n"
+CABECALHO = "timestamp,tipo,alerta,temp_atual,temp_projetada,taxa_variacao_min,ttv_min,ponto_orvalho,spread,troca_ar\n"
 
 
 def _campo(valor):
@@ -29,6 +29,9 @@ class LocalStorage:
             _campo(res.get("temp_projetada")),
             _campo(res.get("taxa_variacao_min")),
             _campo(res.get("ttv_min")),
+            _campo(res.get("ponto_orvalho")),
+            _campo(res.get("spread")),
+            _campo(res.get("troca_ar")),
         ]) + "\n"
         with open(self.filename, "a") as f:
             f.write(linha)
