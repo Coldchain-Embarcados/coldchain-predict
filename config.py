@@ -1,7 +1,7 @@
 # --- PINAGEM DO ESP32-C3-MINI ---
 # Valores iguais aos validados em bancada na montagem de hardware.
 PIN_ONEWIRE_DS18B20 = 2   # Pino de dados do sensor de temperatura DS18B20 (pull-up 4.7k externo)
-PIN_DHT22 = 4             # Pino de dados do DHT22 (temperatura/umidade ambiente)
+PIN_DHT22 = 4             # Pino de dados do DHT22 (só a UMIDADE é usada; a temperatura da carga é a do DS18B20)
 
 # Barramento I2C compartilhado: MPU-6050 e DS3231 usam os mesmos pinos
 I2C_ID = 0
@@ -20,6 +20,7 @@ WINDOW_SIZE = 10          # Quantidade de leituras na janela deslizante
 ALERT_HORIZON_MIN = 15.0  # Antecedência do alerta (TTV em minutos)
 DEWPOINT_JUMP_C = 2.0     # Salto do ponto de orvalho (°C) entre leituras que indica troca de ar (calibrar no hardware)
 WINDOW_KEEP_ON_AIR_CHANGE = 3  # Amostras mantidas na janela quando há troca de ar
+CONDENSATION_MARGIN_C = 1.0    # Risco de condensação quando (T_carga - ponto de orvalho) <= este valor (°C)
 
 # --- TEMPORIZAÇÃO ---
 # DICA DE TESTE DE BANCADA: Usar 10 segundos para testar rápido no ESP32 vendo no terminal!

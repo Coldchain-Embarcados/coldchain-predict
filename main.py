@@ -26,7 +26,8 @@ def main():
         sample_interval_min=config.SAMPLE_INTERVAL_MIN,
         alert_horizon_min=config.ALERT_HORIZON_MIN,
         salto_orvalho=config.DEWPOINT_JUMP_C,
-        amostras_mantidas=config.WINDOW_KEEP_ON_AIR_CHANGE
+        amostras_mantidas=config.WINDOW_KEEP_ON_AIR_CHANGE,
+        margem_condensacao_c=config.CONDENSATION_MARGIN_C
     )
 
     intervalo_ms = config.SAMPLE_INTERVAL_SEC * 1000
@@ -39,11 +40,11 @@ def main():
         ts = sensores.ler_timestamp()
         temp = sensores.ler_temperatura()
         acc = sensores.ler_acelerometro()
-        temp_amb, umid = sensores.ler_ambiente()
+        temp_dht, umid = sensores.ler_ambiente()  # só a umidade é usada; temp_dht é descartada
 
-        # Debug temperatura DHT22
-        if temp_amb is not None:
-            print(f"[{ciclo:03d}] DHT22: Temp={temp_amb:.1f}°C | Umidade={umid:.1f}%")
+        # Debug DHT22
+        if umid is not None:
+            print(f"[{ciclo:03d}] DHT22: Umidade={umid:.1f}% (temp {temp_dht:.1f}°C, não usada)")
         else:
             print(f"[{ciclo:03d}] Falha na leitura do DHT22.")
 
@@ -56,7 +57,7 @@ def main():
 
         # Predição temperatura DS18B20
         if temp is not None:
-            predictor.adicionar_leitura(temp, temp_amb, umid)
+            predictor.adicionar_leitura(temp, umid)
             res = predictor.avaliacao()
 
             # Salva no CSV local dentro da Flash do ESP32
@@ -69,7 +70,7 @@ def main():
                   f"Status: {res['tipo']} | Taxa: {res.get('taxa_variacao_min')} | "
                   f"TTV: {res.get('ttv_min')} | Proj({config.ALERT_HORIZON_MIN:.0f}min): "
                   f"{res.get('temp_projetada')} | Td: {res.get('ponto_orvalho')} | "
-                  f"Spread: {res.get('spread')} | TrocaAr: {res.get('troca_ar')} | Janela: {len(predictor.window)}/{config.WINDOW_SIZE}")
+                  f"Margem: {res.get('margem_condensacao')} | TrocaAr: {res.get('troca_ar')} | Janela: {len(predictor.window)}/{config.WINDOW_SIZE}")
 
             # Regra de negócio: só liga o 4G se houver violação prevista ou real
             # if res.get("alerta"):
