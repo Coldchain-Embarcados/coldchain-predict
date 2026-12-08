@@ -18,6 +18,8 @@ TEMP_MIN = 2.0            # Limite inferior (°C)
 TEMP_MAX = 8.0            # Limite superior (°C)
 WINDOW_SIZE = 10          # Quantidade de leituras na janela deslizante
 ALERT_HORIZON_MIN = 15.0  # Antecedência do alerta (TTV em minutos)
+DEWPOINT_JUMP_C = 2.0     # Salto do ponto de orvalho (°C) entre leituras que indica troca de ar (calibrar no hardware)
+WINDOW_KEEP_ON_AIR_CHANGE = 3  # Amostras mantidas na janela quando há troca de ar
 
 # --- TEMPORIZAÇÃO ---
 # DICA DE TESTE DE BANCADA: Usar 10 segundos para testar rápido no ESP32 vendo no terminal!
