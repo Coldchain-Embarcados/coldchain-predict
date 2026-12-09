@@ -63,6 +63,7 @@ class ImpactMonitor:
         n = 0
         while True:
             lote = self.sensores.ler_fifo_acelerometro(LOTE_FIFO)
+            print("[DBG] calibrar lote:", None if lote is None else len(lote))  # DBG
             if not lote:
                 break
             for ax, ay, az in lote:

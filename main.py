@@ -34,8 +34,12 @@ def main():
     # Detecção de impacto: o MPU-6050 amostra a 100 Hz no próprio FIFO, em
     # paralelo ao ciclo de temperatura; o loop só esvazia o FIFO.
     impactos = ImpactMonitor(sensores, storage)
+    print("[DBG] ImpactMonitor criado")  # DBG
     print("Calibrando orientação do acelerômetro (caixa parada, em pé)...")
-    if not impactos.calibrar():
+    t0 = time.ticks_ms()  # DBG
+    ok = impactos.calibrar()
+    print("[DBG] calibrar() retornou {} em {} ms".format(ok, time.ticks_diff(time.ticks_ms(), t0)))  # DBG
+    if not ok:
         print("AVISO: FIFO do MPU-6050 sem amostras na calibração; confira o sensor.")
 
     intervalo_ms = config.SAMPLE_INTERVAL_SEC * 1000
@@ -45,10 +49,15 @@ def main():
     while True:
         inicio = time.ticks_ms()
         ciclo += 1
+        print("[DBG] ciclo {} inicio".format(ciclo))  # DBG
         ts = sensores.ler_timestamp()
+        print("[DBG] RTC ok")  # DBG
         temp = sensores.ler_temperatura()  # bloqueia ~750 ms (conversão do DS18B20)
+        print("[DBG] DS18B20 ok")  # DBG
         impactos.atender()                 # esvazia o FIFO antes que encha (~1,7 s)
+        print("[DBG] atender() ok")  # DBG
         temp_dht, umid = sensores.ler_ambiente()  # só a umidade é usada; temp_dht é descartada
+        print("[DBG] DHT22 ok")  # DBG
 
         # Debug DHT22
         if umid is not None:
