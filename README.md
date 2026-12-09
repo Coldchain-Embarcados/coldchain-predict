@@ -12,7 +12,7 @@ coldchain-predict/
 │
 ├── boot.py                 # Configurações iniciais de boot (desativar debug, etc.)
 ├── main.py                 # Orquestrador: Máquina de estados e loop principal
-├── config.py               # Constantes: pinos (GPIO), limites de temp (min/max), tamanho da janela
+├── config.py               # Constantes: pinos (GPIO), limites de temp (min/max), tamanho da janela, limites de impacto
 │
 ├── lib/                    # Drivers de hardware (MicroPython)
 │   ├── ds18b20.py          # Temperatura da carga (1-Wire)
