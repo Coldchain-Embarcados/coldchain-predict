@@ -16,6 +16,35 @@ from core.storage import LocalStorage
 #           f"TTV={resultado.get('ttv_min')} min")
 #     print("!" * 60 + "\n")
 
+RTC_OFFSET_H = 0
+
+def ts_para_epoch_ms(ts):
+    # ts: "YYYY-MM-DD HH:MM:SS". No MicroPython do ESP32, mktime conta desde 2000-01-01.
+    d, h = ts.split(" ")
+    a, mo, di = [int(x) for x in d.split("-")]
+    hh, mi, ss = [int(x) for x in h.split(":")]
+    seg = time.mktime((a, mo, di, hh, mi, ss, 0, 0)) + 946684800
+    return (seg + RTC_OFFSET_H * 3600) * 1000
+
+def montar_ponto(ts_ms, temp, umid, res):
+    values = {"temp_atual": temp,
+              "tipo": res.get("tipo", res.get("status")),
+              "alerta": bool(res.get("alerta", False))}
+    for k in ("temp_projetada", "taxa_variacao_min", "ttv_min", "ponto_orvalho",
+              "margem_condensacao", "risco_condensacao", "troca_ar"):
+        v = res.get(k)
+        if v is not None:          # não enviar null: omitir a chave
+            values[k] = v
+    if umid is not None:
+        values["umidade"] = umid
+    return {"ts": ts_ms, "values": values}
+
+def enviar_lote(pontos):
+    # PROVISÓRIO: trocar pela chamada do modem_4g quando estiver pronto.
+    # Deve devolver True só se o POST deu certo (senão o buffer é mantido).
+    print("[ENVIO] {} ponto(s)".format(len(pontos)))
+    return True
+
 def main():
     print("Iniciando Nó Sensor de Cadeia de Frio (ESP32-C3)...")
     sensores = SensorManager()
@@ -45,13 +74,33 @@ def main():
     intervalo_ms = config.SAMPLE_INTERVAL_SEC * 1000
     proximo = time.ticks_ms()  # instante em que o ciclo atual deve começar
 
+    buffer = []                         # pontos ainda não enviados (no máximo BUFFER_MAX_PONTOS)
+    ref_ts_ms = None                    # último timestamp válido do RTC (epoch ms)...
+    ref_tick = None                     # ...e o ticks_ms em que foi lido, p/ estimar se o RTC falhar
+    ultimo_envio = time.ticks_ms()
+
     ciclo = 0
     while True:
         inicio = time.ticks_ms()
         ciclo += 1
+        alerta = False
         print("[DBG] ciclo {} inicio".format(ciclo))  # DBG
         ts = sensores.ler_timestamp()
         print("[DBG] RTC ok")  # DBG
+
+        # Timestamp do ponto (epoch ms). Se o RTC falhar, extrapola a partir da última
+        # leitura válida + tempo decorrido; sem nenhuma leitura válida ainda, fica None.
+        ts_ms = None
+        if ts is not None:
+            try:
+                ts_ms = ts_para_epoch_ms(ts)
+                ref_ts_ms, ref_tick = ts_ms, time.ticks_ms()
+            except (ValueError, OverflowError):
+                ts_ms = None
+        if ts_ms is None and ref_ts_ms is not None:
+            ts_ms = ref_ts_ms + time.ticks_diff(time.ticks_ms(), ref_tick)
+            print(f"[{ciclo:03d}] AVISO: RTC falhou, timestamp estimado")
+            
         temp = sensores.ler_temperatura()  # bloqueia ~750 ms (conversão do DS18B20)
         print("[DBG] DS18B20 ok")  # DBG
         impactos.atender()                 # esvazia o FIFO antes que encha (~1,7 s)
@@ -79,6 +128,12 @@ def main():
             except OSError as e:
                 print(f"[{ciclo:03d}] Falha ao gravar no CSV: {e}")
 
+            if ts_ms is not None:  # sem timestamp o ThingsBoard usaria a hora de chegada: não enviar
+                buffer.append(montar_ponto(ts_ms, temp, umid, res))
+                if len(buffer) > config.BUFFER_MAX_PONTOS:
+                    buffer.pop(0)  # descarta só o ponto mais antigo
+            alerta = bool(res.get("alerta", False))
+
             print(f"[{ciclo:03d}] {ts} | Temp: {temp:.2f}°C | "
                   f"Status: {res['tipo']} | Taxa: {res.get('taxa_variacao_min')} | "
                   f"TTV: {res.get('ttv_min')} | Proj({config.ALERT_HORIZON_MIN:.0f}min): "
@@ -90,6 +145,12 @@ def main():
             #     acionar_modem_4g_stub(ts, res)
         else:
             print(f"[{ciclo:03d}] {ts} | Falha na leitura da temperatura. Tentando no próximo ciclo...")
+
+        vencido = time.ticks_diff(time.ticks_ms(), ultimo_envio) >= config.HEARTBEAT_SEC * 1000
+        if buffer and (alerta or vencido):
+            if enviar_lote(buffer):
+                buffer = []
+                ultimo_envio = time.ticks_ms()
 
         gc.collect()  # Limpa memória RAM do microcontrolador
 

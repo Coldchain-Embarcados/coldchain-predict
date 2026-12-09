@@ -28,6 +28,12 @@ CONDENSATION_MARGIN_C = 1.0    # Risco de condensação quando (T_carga - ponto 
 SAMPLE_INTERVAL_SEC = 10
 SAMPLE_INTERVAL_MIN = SAMPLE_INTERVAL_SEC / 60.0
 
+# Envio periódico mesmo sem alerta (fecha alarmes de temperatura e mostra que o nó está vivo).
+# Para a demo, 60 s. Em operação, algo como 600 a 900 s.
+HEARTBEAT_SEC = 60
+# Teto de pontos guardados se o envio falhar (RAM do ESP32-C3). Ao passar, descarta o mais antigo.
+BUFFER_MAX_PONTOS = 50
+
 # --- DETECÇÃO DE IMPACTO (MPU-6050 + core/impact.py) ---
 # Valores de referência (OMS / literatura / grupo): calibrar com a caixa real.
 # Origem de cada um em docs/deteccao_impacto.md.
