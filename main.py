@@ -2,6 +2,7 @@ import gc
 import time
 
 import config
+from core.impact_monitor import ImpactMonitor
 from core.predictor import ColdChainPredictor
 from core.sensors import SensorManager
 from core.storage import LocalStorage
@@ -30,6 +31,13 @@ def main():
         margem_condensacao_c=config.CONDENSATION_MARGIN_C
     )
 
+    # Detecção de impacto: o MPU-6050 amostra a 100 Hz no próprio FIFO, em
+    # paralelo ao ciclo de temperatura; o loop só esvazia o FIFO.
+    impactos = ImpactMonitor(sensores, storage)
+    print("Calibrando orientação do acelerômetro (caixa parada, em pé)...")
+    if not impactos.calibrar():
+        print("AVISO: FIFO do MPU-6050 sem amostras na calibração; confira o sensor.")
+
     intervalo_ms = config.SAMPLE_INTERVAL_SEC * 1000
     proximo = time.ticks_ms()  # instante em que o ciclo atual deve começar
 
@@ -38,8 +46,8 @@ def main():
         inicio = time.ticks_ms()
         ciclo += 1
         ts = sensores.ler_timestamp()
-        temp = sensores.ler_temperatura()
-        acc = sensores.ler_acelerometro()
+        temp = sensores.ler_temperatura()  # bloqueia ~750 ms (conversão do DS18B20)
+        impactos.atender()                 # esvazia o FIFO antes que encha (~1,7 s)
         temp_dht, umid = sensores.ler_ambiente()  # só a umidade é usada; temp_dht é descartada
 
         # Debug DHT22
@@ -48,12 +56,8 @@ def main():
         else:
             print(f"[{ciclo:03d}] Falha na leitura do DHT22.")
 
-        # Debug acelerômetro
-        if acc is not None:
-            print(f"[{ciclo:03d}] Acel (g): X={acc['ax']:.3f} Y={acc['ay']:.3f} Z={acc['az']:.3f} | "
-                  f"Giro (°/s): X={acc['gx']:.1f} Y={acc['gy']:.1f} Z={acc['gz']:.1f}")
-        else:
-            print(f"[{ciclo:03d}] Falha na leitura do acelerômetro.")
+        # Debug detecção de impacto (amostras do ciclo anterior)
+        print(f"[{ciclo:03d}] Impacto: {impactos.resumo()}")
 
         # Predição temperatura DS18B20
         if temp is not None:
@@ -86,10 +90,11 @@ def main():
         duracao = time.ticks_diff(time.ticks_ms(), inicio)
         if restante > 0:
             print(f"[{ciclo:03d}] Ciclo levou {duracao} ms, dormindo {restante} ms")
-            time.sleep_ms(restante)
+            impactos.aguardar_ate(proximo)  # "dorme" esvaziando o FIFO a cada IMPACT_POLL_MS
         else:
             # Ciclo passou do intervalo: não tenta "recuperar", reinicia a referência
             print(f"[{ciclo:03d}] AVISO: ciclo levou {duracao} ms (> {intervalo_ms} ms)")
+            impactos.atender()
             proximo = time.ticks_ms()
 
 if __name__ == "__main__":

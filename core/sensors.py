@@ -45,3 +45,14 @@ class SensorManager:
     def ler_acelerometro(self):
         """Dict com ax/ay/az (g), gx/gy/gz (°/s) e temp, ou None se falhar."""
         return self.mpu.read_all()
+
+    def iniciar_fifo_acelerometro(self, taxa_hz):
+        """Liga a amostragem contínua do acelerômetro no FIFO do MPU-6050."""
+        self.mpu.configurar_fifo(taxa_hz)
+
+    def resetar_fifo_acelerometro(self):
+        self.mpu.resetar_fifo()
+
+    def ler_fifo_acelerometro(self, max_amostras=32):
+        """Lista de (ax, ay, az) em g; [] sem dados; None se o FIFO transbordou."""
+        return self.mpu.ler_fifo(max_amostras)

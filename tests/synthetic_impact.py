@@ -3,10 +3,15 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
+try:
+    sys.stdout.reconfigure(encoding="utf-8")  # console do Windows (cp1252) não imprime ≈, ±
+except AttributeError:
+    pass
+
 import math
 import random
 
-from core.impact import ImpactDetector, G
+from core.impact import ImpactDetector, G, para_telemetria
 
 random.seed(42)
 
@@ -101,6 +106,77 @@ def cenario_quedas_acumuladas():
     return c.amostras, esperados
 
 
+def cenario_casos_de_borda():
+    c = Cenario()
+    c.parado(1)
+    # Queda de 50 cm; a caixa quica (~10 cm, 140 ms no ar) e pousa sem choque.
+    # O repique não pode virar uma segunda queda.
+    c.queda(0.50, (4.0, 7.0, 5.0, 2.0), "Queda+repique")
+    for _ in range(14):
+        c.add("Queda+repique", ruido(0.05), ruido(0.05), ruido(0.05))
+    for v in (1.8, 1.2):
+        c.add("Queda+repique", ruido(0.1), ruido(0.1), v)
+    c.parado(2)
+    # Batida de 6 g e logo em seguida a caixa é arremessada (0,78 m) e cai em
+    # superfície macia: são dois eventos, e o pico da batida não é da queda.
+    c.batida_x((4.0, 6.0, 4.0), "Batida+queda")
+    for _ in range(40):
+        c.add("Batida+queda", ruido(0.05), ruido(0.05), ruido(0.05))
+    for v in (1.5, 1.0):
+        c.add("Batida+queda", ruido(0.1), ruido(0.1), v)
+    c.parado(2)
+    esperados = [
+        ("QUEDA", "MODERADA", False),
+        ("IMPACTO", "MODERADA", False),
+        ("QUEDA", "MODERADA", False),
+    ]
+    return c.amostras, esperados
+
+
+def testar_lacuna_e_telemetria():
+    """Lacuna no meio de uma queda descarta a queda (duração seria errada) e o
+    detector segue funcionando; para_telemetria segue o contrato do dashboard."""
+    print("=" * 95)
+    print("SIMULAÇÃO 4: Amostras perdidas (FIFO transbordou) e formato da telemetria")
+    print("=" * 95)
+    det = ImpactDetector(sample_interval_ms=DT_MS, accel_range_g=FUNDO_ESCALA)
+    eventos = []
+    c = Cenario()
+    c.parado(1)
+    for _ in range(30):                      # metade de uma queda...
+        c.add("", 0.0, 0.0, 0.02)
+    for _, ax, ay, az in c.amostras:
+        eventos += det.adicionar_amostra(ax, ay, az)
+    det.marcar_lacuna()                      # ...amostras perdidas
+    c = Cenario()
+    for v in (9.0, 16.0, 11.0, 1.0):         # chega só o impacto
+        c.add("", 0.0, 0.0, v)
+    c.parado(1)
+    c.queda(1.20, (9.0, 20.0, 18.0, 11.0, 3.5, 1.2), "")
+    c.parado(1)
+    for _, ax, ay, az in c.amostras:
+        eventos += det.adicionar_amostra(ax, ay, az)
+
+    tipos = [(e["tipo"], e["severidade"]) for e in eventos]
+    # Sem a queda livre inteira, o choque vira IMPACTO (grave: saturou). A queda seguinte é detectada.
+    ok = tipos == [("IMPACTO", "GRAVE"), ("QUEDA", "GRAVE")] and det.lacunas == 1
+    print("Eventos: {} | lacunas={}".format(tipos, det.lacunas))
+
+    tel = para_telemetria(eventos[1])
+    print("Telemetria: {}".format(tel))
+    ok = ok and tel["evento"] == "QUEDA" and tel["alerta_impacto"] is True
+    ok = ok and "tipo" not in tel and "alerta" not in tel and "t_ms" not in tel
+    ok = ok and None not in tel.values()
+    sem_pico = para_telemetria({"tipo": "QUEDA", "severidade": "LEVE", "alerta": False,
+                                "pico_g": None, "altura_estimada_m": 0.1})
+    ok = ok and "pico_g" not in sem_pico
+    lim = para_telemetria({"tipo": "LIMITE_QUEDAS", "severidade": "GRAVE", "alerta": True,
+                           "t_ms": 0, "contador_quedas": 23, "limite": 22})
+    ok = ok and lim.get("limite_quedas") == 22
+    print("RESULTADO: {}\n".format("OK" if ok else "FALHOU"))
+    return ok
+
+
 def detalhes(e):
     if e["tipo"] == "QUEDA":
         return "altura≈{} m, pico={} g{}, nº {}".format(
@@ -150,4 +226,7 @@ if __name__ == "__main__":
                 *cenario_transporte())
     ok2 = rodar("SIMULAÇÃO 2: Quedas acumuladas (23 × 50 cm, limite PQS = 22) — só alertas",
                 *cenario_quedas_acumuladas(), imprimir_todos=False)
-    sys.exit(0 if ok1 and ok2 else 1)
+    ok3 = rodar("SIMULAÇÃO 3: Casos de borda (repique após queda; batida seguida de arremesso)",
+                *cenario_casos_de_borda())
+    ok4 = testar_lacuna_e_telemetria()
+    sys.exit(0 if ok1 and ok2 and ok3 and ok4 else 1)

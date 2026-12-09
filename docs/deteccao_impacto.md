@@ -56,6 +56,8 @@ Todos são argumentos do construtor `ImpactDetector(...)`.
 | `tilt_min_ms` | Tempo mínimo inclinada para gerar `TOMBAMENTO`. Evita alertas quando a caixa só balança | 2 s | **Grupo** |
 | `gravity_alpha` | Peso de cada leitura nova no filtro que estima a direção da gravidade. Quanto menor, mais suave e mais lento | 0,1 | **Grupo** |
 
+**Repique.** Um choque ou pouso dentro de `refractory_ms` depois de outro evento é tratado como repique da caixa e ignorado, exceto se vier depois de uma queda livre de pelo menos `altura_moderada_m`: uma caixa não quica tão alto, então isso é uma queda nova e é registrada.
+
 A vibração de estrada não gera alerta. Os protocolos da OMS a tratam como uma condição que a caixa precisa suportar, e o estudo de Bus-Jacobs não encontrou efeito dela sobre a vacina.
 
 ## Exemplo de uso
@@ -92,6 +94,26 @@ Saída:
 
 A queda de cerca de 1,2 m foi estimada em 1,18 m. Como passa de 1 m, ela é `GRAVE` e gera alerta. O pico ficou limitado a 16 g (`saturado: True`), mas isso não afeta a classificação, que usa a altura.
 
+## Integração no firmware
+
+O `ImpactDetector` é lógica pura. Quem o alimenta na placa é o [`core/impact_monitor.py`](../core/impact_monitor.py):
+
+```
+MPU-6050 ──FIFO interno a 100 Hz (relógio do sensor, até 170 amostras ≈ 1,7 s)──▶ ImpactMonitor.atender()
+                                                                                    │ ImpactDetector
+                                                                                    ▼
+                                         log_impactos.csv  +  terminal  +  payload 4G (eventos GRAVE)
+```
+
+- **Por que FIFO.** O detector mede o tempo contando amostras. O loop principal roda a cada `SAMPLE_INTERVAL_SEC` e fica ~750 ms parado na conversão do DS18B20. Ler o acelerômetro por polling deixaria buracos justamente nesse intervalo. Com o FIFO, o sensor amostra sozinho a taxa fixa, e o firmware só precisa esvaziá-lo antes que encha.
+- **Onde o FIFO é esvaziado.** No `main.py`, logo depois da leitura do DS18B20 e no lugar do `sleep` do fim do ciclo (`aguardar_ate`, a cada `IMPACT_POLL_MS` = 100 ms). O maior intervalo sem esvaziar fica em torno de 1 s, abaixo dos 1,7 s que o FIFO aguenta.
+- **Transbordo.** Se algo travar o loop por mais de ~1,7 s (no futuro, o envio 4G), o FIFO é zerado, o detector descarta a queda ou o choque em andamento (`marcar_lacuna`) e segue. O terminal mostra o aviso e o número de `lacunas`.
+- **Calibração da orientação.** No boot, a média de 0,5 s de leituras define a posição "em pé". Ligue o nó com a caixa parada e na posição de transporte.
+- **Horário do evento.** É o horário do RTC no momento em que o FIFO foi processado, até ~1 s depois do evento real.
+- **Filtro do sensor.** O passa-baixa interno do MPU-6050 fica desligado (`dlpf_cfg=0`, banda de 260 Hz) para não achatar o pico dos choques. Se a vibração gerar falsos choques, ligar o filtro em `MPU6050.configurar_fifo` é um dos ajustes da calibração.
+
+A cada ciclo o terminal mostra, por exemplo, `Impacto: 1000 amostras (~1000 esperadas), 0 evento(s), quedas=1, angulo=2 graus, lacunas=0`. Um número de amostras bem diferente do esperado indica problema na configuração do FIFO.
+
 ## Teste com cenário sintético
 
 O script [`tests/synthetic_impact.py`](../tests/synthetic_impact.py) simula um transporte completo a 100 Hz e confere se cada evento foi detectado com a severidade certa:
@@ -123,6 +145,14 @@ RESULTADO: OK
 
 A simulação 1 também passa por 3 s de vibração de estrada e por um buraco de 1,8 g. Nenhum dos dois gerou evento, como esperado. A queda de 15 cm aparece sem pico (`pico=None`) porque o impacto dela ficou abaixo de 3 g.
 
+A simulação 3 cobre dois casos de borda: o repique depois de uma queda (não pode virar uma segunda queda) e uma batida seguida de arremesso (dois eventos, e o pico da batida não pode ir para a queda). A simulação 4 testa amostras perdidas e o formato da telemetria (`para_telemetria`).
+
+[`tests/synthetic_integration.py`](../tests/synthetic_integration.py) roda o `main.py` inteiro com o hardware emulado: relógio virtual e MPU-6050 com FIFO emulado nos registradores. Ele confere que uma queda de 1,2 m durante a conversão do DS18B20 é detectada e que o transbordo do FIFO é tratado:
+
+```
+py tests/synthetic_integration.py
+```
+
 ## Por que as quedas são medidas em altura, e não em g
 
 As fontes definem as quedas pela **altura**, não por aceleração. Nenhuma delas traz valores em g. Além disso, o pico de aceleração muda muito conforme a superfície e o lado da caixa que bate, e pode passar do limite de ±16 g do sensor.
@@ -142,7 +172,8 @@ A altura é estimada pelo tempo em que o acelerômetro fica em queda livre (pert
 - **Rotação:** se a caixa girar durante a queda e o sensor estiver longe do centro, a queda livre pode não ser detectada. O sensor deve ficar perto do centro da caixa.
 - **Margem de erro:** com ±4 cm de erro, uma queda real de 1,0 m pode ser estimada abaixo de 1 m e não gerar alerta.
 - **Limite do ensaio da OMS:** a OMS ensaia uma única caixa nova de cada modelo, em condições controladas. Uma caixa desgastada pode falhar com menos.
-- **Validação:** até agora o módulo só foi testado com dados sintéticos ([`tests/synthetic_impact.py`](../tests/synthetic_impact.py)).
+- **Contador de quedas volátil:** `contador_quedas` fica na RAM e zera se o ESP32 reiniciar (por exemplo, numa queda de tensão quando o modem 4G transmite). Para valer pela vida da caixa, ele precisa ser salvo na Flash.
+- **Validação:** até agora o módulo só foi testado com dados sintéticos e com o FIFO emulado ([`tests/synthetic_impact.py`](../tests/synthetic_impact.py), [`tests/synthetic_integration.py`](../tests/synthetic_integration.py)). O primeiro passo na placa é o [`tests/hardware_impact.py`](../tests/hardware_impact.py), que mede a taxa real do FIFO.
 
 ## Referências
 

@@ -22,6 +22,27 @@ LEVE = "LEVE"
 MODERADA = "MODERADA"
 GRAVE = "GRAVE"
 
+# Campos do evento enviados na telemetria (contrato em coldchain-dashboard/docs/payload.md)
+_CAMPOS_TELEMETRIA = ("severidade", "altura_estimada_m", "queda_livre_ms", "pico_g",
+                      "saturado", "duracao_ms", "angulo_graus", "contador_quedas")
+
+
+def para_telemetria(evento):
+    """
+    Converte um evento do detector no dicionário "values" da telemetria.
+
+    "tipo" vira "evento" e "alerta" vira "alerta_impacto", para não colidir
+    com os campos de mesmo nome da temperatura. Chaves com None são omitidas
+    (o ThingsBoard não aceita null). "t_ms" não vai: é relativo ao detector.
+    """
+    v = {"evento": evento["tipo"], "alerta_impacto": evento["alerta"]}
+    for k in _CAMPOS_TELEMETRIA:
+        if evento.get(k) is not None:
+            v[k] = evento[k]
+    if "limite" in evento:
+        v["limite_quedas"] = evento["limite"]
+    return v
+
 
 class ImpactDetector:
     """
@@ -106,6 +127,22 @@ class ImpactDetector:
         self.tilt_inicio = None
         self.tombado = False
 
+        self.lacunas = 0
+
+    def marcar_lacuna(self):
+        """
+        Avisa que amostras foram perdidas (ex.: o FIFO do MPU-6050 transbordou).
+
+        Como o detector mede o tempo contando amostras, uma queda ou choque em
+        andamento teria duração errada: esses estados são descartados. Calibração,
+        contador de quedas e o estado "tombado" são mantidos.
+        """
+        self.ff_inicio = None
+        self.queda_fim = None
+        self.em_choque = False
+        self.tilt_inicio = None
+        self.lacunas += 1
+
     def calibrar(self, ax, ay, az):
         """Define a orientação atual como 'em pé'. Chamar com a caixa parada."""
         mag = math.sqrt(ax * ax + ay * ay + az * az)
@@ -138,19 +175,27 @@ class ImpactDetector:
 
     def _verificar_queda_impacto(self, mag, eixo_max):
         t = self.t_ms
+        eventos = []
 
-        # Queda livre terminou sem impacto forte (ex.: caiu em superfície macia)
+        # Queda livre terminou sem impacto forte (ex.: caiu em superfície macia).
+        # Não retorna: a amostra atual ainda precisa ser processada abaixo.
         if (self.queda_fim is not None and not self.em_choque
                 and t - self.queda_fim > self.fall_window_ms):
-            eventos = self._registrar_queda(pico=None, saturado=False)
+            if not self._eh_repique(self.queda_fim):
+                self.ultimo_evento = self.queda_fim
+                eventos = self._registrar_queda(pico=None, saturado=False)
             self.queda_fim = None
-            return eventos
 
         # 1. Queda livre: magnitude próxima de 0 g
         if mag < self.ff_thr:
+            # Choque seguido direto de queda livre (caixa arremessada após a
+            # batida): o choque terminou antes da queda e é fechado aqui, senão
+            # seria atribuído à queda que vem depois.
+            if self.em_choque:
+                eventos += self._encerrar_choque(t)
             if self.ff_inicio is None:
                 self.ff_inicio = t
-            return []
+            return eventos
 
         if self.ff_inicio is not None:
             duracao = t - self.ff_inicio
@@ -170,26 +215,43 @@ class ImpactDetector:
                 self.pico = mag
             if eixo_max >= self.sat_g:
                 self.saturado = True
-            return []
+            return eventos
 
         # 3. Choque terminou: emite o evento
         if self.em_choque:
-            self.em_choque = False
-            if t - self.ultimo_evento < self.refractory_ms:
-                # Repique logo após um evento: não conta como nova queda/impacto
-                self.queda_fim = None
-                return []
-            self.ultimo_evento = t
+            eventos += self._encerrar_choque(t)
+        return eventos
 
-            if (self.queda_fim is not None
-                    and self.choque_inicio - self.queda_fim <= self.fall_window_ms):
-                eventos = self._registrar_queda(self.pico, self.saturado)
-            else:
-                eventos = [self._evento_impacto(t)]
+    def _encerrar_choque(self, t):
+        self.em_choque = False
+        if self._eh_repique(t):
             self.queda_fim = None
-            return eventos
+            return []
+        self.ultimo_evento = t
 
-        return []
+        if (self.queda_fim is not None
+                and self.choque_inicio - self.queda_fim <= self.fall_window_ms):
+            eventos = self._registrar_queda(self.pico, self.saturado)
+        else:
+            eventos = [self._evento_impacto(t)]
+        self.queda_fim = None
+        return eventos
+
+    def _eh_repique(self, t):
+        """
+        Choque ou pouso logo depois de outro evento (dentro de refractory_ms) é
+        o repique da caixa, e não um evento novo. Exceção: se houve queda livre
+        de pelo menos altura_moderada antes dele, é uma queda de verdade (uma
+        caixa não quica tão alto) e é registrada.
+        """
+        if t - self.ultimo_evento >= self.refractory_ms:
+            return False
+        return self.queda_fim is None or self._altura(self.queda_ms) < self.altura_moderada
+
+    @staticmethod
+    def _altura(queda_ms):
+        t_s = queda_ms / 1000.0
+        return 0.5 * G * t_s * t_s
 
     def _classificar_altura(self, h):
         if h >= self.altura_grave:
@@ -199,8 +261,7 @@ class ImpactDetector:
         return LEVE
 
     def _registrar_queda(self, pico, saturado):
-        t_s = self.queda_ms / 1000.0
-        h = 0.5 * G * t_s * t_s
+        h = self._altura(self.queda_ms)
         sev = self._classificar_altura(h)
 
         if h >= self.altura_moderada:

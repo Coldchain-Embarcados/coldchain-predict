@@ -28,4 +28,19 @@ CONDENSATION_MARGIN_C = 1.0    # Risco de condensação quando (T_carga - ponto 
 SAMPLE_INTERVAL_SEC = 10
 SAMPLE_INTERVAL_MIN = SAMPLE_INTERVAL_SEC / 60.0
 
+# --- DETECÇÃO DE IMPACTO (MPU-6050 + core/impact.py) ---
+# Valores de referência (OMS / literatura / grupo): calibrar com a caixa real.
+# Origem de cada um em docs/deteccao_impacto.md.
+IMPACT_SAMPLE_HZ = 100        # Taxa do FIFO do MPU-6050 (relógio do sensor). Divisor de 8000.
+IMPACT_POLL_MS = 100          # Intervalo para esvaziar o FIFO no tempo ocioso (o FIFO guarda ~1,7 s a 100 Hz)
+IMPACT_FREEFALL_G = 0.35      # Abaixo disso = queda livre
+IMPACT_THRESHOLD_G = 3.0      # A partir disso = choque (abaixo = vibração normal)
+IMPACT_SEVERE_G = 10.0        # Impacto sem queda a partir disso = GRAVE
+DROP_MODERATE_M = 0.305       # Queda a partir disso = MODERADA e conta para o limite (Bus-Jacobs 2024)
+DROP_SEVERE_M = 1.0           # Queda a partir disso = GRAVE (ensaio WHO/PQS/E004)
+MAX_DROPS = 22                # Quedas relevantes acima disso = LIMITE_QUEDAS (ensaio WHO/PQS/E004)
+TILT_THRESHOLD_DEG = 60.0     # Inclinação (vs. posição calibrada) que conta como tombamento
+TILT_MIN_MS = 2000            # Tempo mínimo inclinada para gerar TOMBAMENTO
+
 LOG_FILENAME = "log_cadeia_frio.csv"
+IMPACT_LOG_FILENAME = "log_impactos.csv"

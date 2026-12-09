@@ -22,8 +22,9 @@ coldchain-predict/
 ├── core/
 │   ├── sensors.py          # Fachada que inicializa e lê todos os sensores de forma limpa
 │   ├── predictor.py        # Classe da janela deslizante + Regressão Linear
-│   ├── impact.py           # Detecção de impacto, queda e tombamento (acelerômetro MPU-6050)
-│   ├── storage.py          # Logger local (salva CSV ou JSON na memória Flash do ESP32)
+│   ├── impact.py           # Detecção de impacto, queda e tombamento (lógica pura, testável no PC)
+│   ├── impact_monitor.py   # Liga o FIFO do MPU-6050 (100 Hz) ao detector; log e alerta dos eventos
+│   ├── storage.py          # Logger local (CSVs de temperatura e de impactos na Flash do ESP32)
 │   └── modem_4g.py         # Controle do módulo 4G via comandos AT (UART) e envio do payload
 │
 ├── docs/
@@ -31,8 +32,10 @@ coldchain-predict/
 │
 └── tests/
     ├── hardware_sensors.py # Teste de bancada dos sensores (roda no ESP32)
+    ├── hardware_impact.py  # Teste de bancada da detecção de impacto: taxa do FIFO + eventos ao vivo (ESP32)
     ├── synthetic_sensor.py # Simulação da predição de temperatura (roda no PC)
-    └── synthetic_impact.py # Simulação de queda, batida e tombamento (roda no PC)
+    ├── synthetic_impact.py # Simulação de queda, batida e tombamento (roda no PC)
+    └── synthetic_integration.py # main.py inteiro com hardware emulado (roda no PC)
 ```
 
 # Pinagem (ESP32-C3)
@@ -51,8 +54,13 @@ Tudo definido em [`config.py`](config.py).
 
 O módulo [`core/impact.py`](core/impact.py) detecta **quedas**, **impactos** e **tombamento** com o MPU-6050. A severidade das quedas vem da altura estimada pelo tempo de queda livre, comparada com os ensaios de qualificação da OMS para caixas de vacina (WHO/PQS/E004: quedas de 1 m, 22 repetições). Critérios, fontes e limitações estão em [`docs/deteccao_impacto.md`](docs/deteccao_impacto.md).
 
-> **Os valores padrão são só uma referência:** parte vem da OMS (válidos para caixas PQS E004) e da literatura, o resto foi definido pelo grupo. Todos devem ser calibrados com a caixa real.
+> **Os valores padrão são só uma referência:** parte vem da OMS (válidos para caixas PQS E004) e da literatura, o resto foi definido pelo grupo. Todos devem ser calibrados com a caixa real. Os principais estão em [`config.py`](config.py) (`IMPACT_*`, `DROP_*`, `MAX_DROPS`, `TILT_*`).
+
+**Integração com o ciclo de temperatura.** O detector precisa de amostras a 100 Hz sem falhas, mas o loop do `main.py` roda a cada `SAMPLE_INTERVAL_SEC` e fica ~750 ms bloqueado na conversão do DS18B20. Por isso o MPU-6050 amostra sozinho no **FIFO interno** (relógio do sensor, cabe ~1,7 s), e o [`core/impact_monitor.py`](core/impact_monitor.py) só esvazia o FIFO: logo depois da leitura do DS18B20 e, no lugar do `sleep` do fim do ciclo, a cada `IMPACT_POLL_MS`. O código da temperatura não mudou. Na partida, a orientação "em pé" é calibrada com a média de 0,5 s, então **ligue o nó com a caixa parada e na posição de transporte**. Os eventos vão para `log_impactos.csv`, e os `GRAVE` imprimem o payload que o 4G vai enviar.
 
 ```
-py tests/synthetic_impact.py
+py tests/synthetic_impact.py        # detector
+py tests/synthetic_integration.py   # main.py com hardware emulado
 ```
+
+Na placa: `import tests.hardware_impact` mede a taxa real do FIFO (~100 amostras/s) e mostra os eventos ao vivo.
