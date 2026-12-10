@@ -37,7 +37,7 @@ BUFFER_MAX_PONTOS = 50
 # --- DETECÇÃO DE IMPACTO (MPU-6050 + core/impact.py) ---
 # Valores de referência (OMS / literatura / grupo): calibrar com a caixa real.
 # Origem de cada um em docs/deteccao_impacto.md.
-IMPACT_SAMPLE_HZ = 100        # Taxa do FIFO do MPU-6050 (relógio do sensor). Divisor de 8000.
+IMPACT_SAMPLE_HZ = 100        # Taxa do FIFO do MPU-6050 (relógio do sensor). Divisor de 1000 (filtro passa-baixa ligado).
 IMPACT_POLL_MS = 100          # Intervalo para esvaziar o FIFO no tempo ocioso (o FIFO guarda ~1,7 s a 100 Hz)
 IMPACT_FREEFALL_G = 0.35      # Abaixo disso = queda livre
 IMPACT_THRESHOLD_G = 3.0      # A partir disso = choque (abaixo = vibração normal)

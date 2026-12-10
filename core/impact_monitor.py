@@ -4,6 +4,10 @@ import config
 from core.impact import ImpactDetector, para_telemetria
 
 LOTE_FIFO = 32  # amostras lidas do FIFO por transação I2C (limita a RAM usada)
+# Teto de lotes por esvaziamento. O FIFO cheio tem 170 amostras (~6 lotes); se ainda
+# houver lote cheio depois disso, o sensor amostra mais rápido que o esperado e o
+# laço nunca terminaria. O teto garante que o boot e o ciclo não travem.
+MAX_LOTES = 8
 
 
 def _detalhes(e):
@@ -61,7 +65,7 @@ class ImpactMonitor:
         time.sleep_ms(duracao_ms + 20)
         sx = sy = sz = 0.0
         n = 0
-        while True:
+        for _ in range(MAX_LOTES):
             lote = self.sensores.ler_fifo_acelerometro(LOTE_FIFO)
             print("[DBG] calibrar lote:", None if lote is None else len(lote))  # DBG
             if not lote:
@@ -73,14 +77,17 @@ class ImpactMonitor:
             n += len(lote)
             if len(lote) < LOTE_FIFO:
                 break
+        else:
+            print("[IMPACTO] AVISO: FIFO enche mais rápido que o esperado; "
+                  "confira a taxa com tests/hardware_impact.py")
         if n == 0:
             return False
         self.detector.calibrar(sx / n, sy / n, sz / n)
         return True
 
     def atender(self):
-        """Esvazia o FIFO e passa todas as amostras ao detector."""
-        while True:
+        """Esvazia o FIFO e passa todas as amostras ao detector (até MAX_LOTES lotes)."""
+        for _ in range(MAX_LOTES):
             lote = self.sensores.ler_fifo_acelerometro(LOTE_FIFO)
             if lote is None:
                 self.detector.marcar_lacuna()

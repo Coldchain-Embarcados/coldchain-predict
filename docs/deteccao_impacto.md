@@ -110,7 +110,7 @@ MPU-6050 ──FIFO interno a 100 Hz (relógio do sensor, até 170 amostras ≈ 
 - **Transbordo.** Se algo travar o loop por mais de ~1,7 s (no futuro, o envio 4G), o FIFO é zerado, o detector descarta a queda ou o choque em andamento (`marcar_lacuna`) e segue. O terminal mostra o aviso e o número de `lacunas`.
 - **Calibração da orientação.** No boot, a média de 0,5 s de leituras define a posição "em pé". Ligue o nó com a caixa parada e na posição de transporte.
 - **Horário do evento.** É o horário do RTC no momento em que o FIFO foi processado, até ~1 s depois do evento real.
-- **Filtro do sensor.** O passa-baixa interno do MPU-6050 fica desligado (`dlpf_cfg=0`, banda de 260 Hz) para não achatar o pico dos choques. Se a vibração gerar falsos choques, ligar o filtro em `MPU6050.configurar_fifo` é um dos ajustes da calibração.
+- **Filtro do sensor.** O passa-baixa interno fica ligado (`dlpf_cfg=1`, ~184 Hz no acelerômetro, base de 1 kHz). Com o filtro desligado (base de 8 kHz), módulos vendidos como MPU-6050 que usam chip MPU-6500 ou clones ignoram o divisor de taxa: o FIFO enche a 8 kHz, transborda sem parar e os quadros saem desalinhados, gerando falsos impactos. A 100 Hz o filtro também evita aliasing e ainda preserva o pico dos choques.
 
 A cada ciclo o terminal mostra, por exemplo, `Impacto: 1000 amostras (~1000 esperadas), 0 evento(s), quedas=1, angulo=2 graus, lacunas=0`. Um número de amostras bem diferente do esperado indica problema na configuração do FIFO.
 

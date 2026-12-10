@@ -80,14 +80,16 @@ class MPU6050:
     # FIFO o sensor continua amostrando sozinho e o firmware só esvazia o
     # buffer de tempos em tempos (cabem 170 amostras = 1,7 s a 100 Hz).
 
-    def configurar_fifo(self, taxa_hz=100, dlpf_cfg=0):
+    def configurar_fifo(self, taxa_hz=100, dlpf_cfg=1):
         """
         Liga o FIFO só com o acelerômetro, a taxa_hz amostras por segundo.
 
-        dlpf_cfg=0 mantém o filtro passa-baixa desligado (padrão do chip, o mesmo
-        usado em read_all): banda de 260 Hz, preserva o pico dos choques. Nesse
-        modo a base é 8 kHz e taxa = 8000 / (1 + SMPLRT_DIV); com o filtro ligado
-        (1 a 6) a base cai para 1 kHz.
+        dlpf_cfg=1 liga o filtro passa-baixa (acelerômetro ~184 Hz). Com o filtro
+        ligado (1 a 6) a base é 1 kHz e taxa = 1000 / (1 + SMPLRT_DIV).
+        Não usar 0: com o filtro desligado a base é 8 kHz e módulos vendidos como
+        MPU-6050 que usam chip MPU-6500 (ou clones) IGNORAM o divisor: o FIFO enche
+        a 8 kHz, transborda sem parar e os dados saem desalinhados (falsos impactos).
+        A 100 Hz o filtro também evita aliasing, e ~184 Hz ainda preserva os choques.
         """
         base = 8000 if dlpf_cfg in (0, 7) else 1000
         div = base // taxa_hz - 1
