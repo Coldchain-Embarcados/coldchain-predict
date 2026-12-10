@@ -4,7 +4,9 @@
 # Confere que a detecção de impacto funciona junto com o ciclo de temperatura:
 #   - queda que acontece DURANTE os 750 ms de conversão do DS18B20 (loop bloqueado);
 #   - tombamento;
-#   - bloqueio longo (ex.: futuro envio 4G) que faz o FIFO transbordar.
+#   - bloqueio longo (ex.: envio 4G) que faz o FIFO transbordar;
+#   - todo evento de impacto (qualquer severidade) é publicado junto com a
+#     temperatura (o modem 4G é substituído por um falso que guarda os pontos).
 #
 # O MPU-6050 aqui é uma emulação dos registradores usados (0x19, 0x1A, 0x1C,
 # 0x23, 0x6A, 0x72, 0x74), feita a partir do register map. Ela valida a lógica
@@ -24,6 +26,7 @@ try:
 except AttributeError:
     pass
 
+import calendar
 import io
 import math
 import struct
@@ -57,6 +60,8 @@ def instalar_time():
     time.ticks_add = lambda a, b: a + b
     time.ticks_diff = lambda a, b: a - b
     time.sleep_ms = lambda ms: relogio.avancar(ms)
+    # mktime do MicroPython: tupla de 8 campos, segundos desde 2000-01-01
+    time.mktime = lambda t: calendar.timegm(tuple(t[:6]) + (0, 0, 0)) - 946684800
 
 
 # ----------------------------------------------------------------------
@@ -204,7 +209,7 @@ def instalar_modulos(perfil):
 # ----------------------------------------------------------------------
 # Perfis de aceleração (em g, função do tempo em s)
 # ----------------------------------------------------------------------
-def perfil_transporte(queda_inicio_s, tomb_inicio_s):
+def perfil_transporte(queda_inicio_s, tomb_inicio_s, batida_s=None):
     t_queda = math.sqrt(2 * 1.2 / 9.80665)  # 1,2 m -> ~495 ms
 
     def f(t):
@@ -214,6 +219,9 @@ def perfil_transporte(queda_inicio_s, tomb_inicio_s):
         dt = t - (queda_inicio_s + t_queda)
         if 0 <= dt < 0.04:
             return 0.3, 0.2, 20.0
+        # Batida sem queda livre de 5 g por 30 ms (IMPACTO MODERADA)
+        if batida_s is not None and batida_s <= t < batida_s + 0.03:
+            return 0.0, 0.0, 5.0
         # Tombamento: deitada de lado por 4 s
         if tomb_inicio_s <= t < tomb_inicio_s + 4.0:
             return 1.0, 0.0, 0.0
@@ -235,6 +243,24 @@ def rodar(titulo, perfil, duracao_s, esperados, lacunas_min=0, bloqueio_dht_ms=N
     mpu = instalar_modulos(perfil)
     for m in [m for m in sys.modules if m in ("main", "config") or m.startswith(("core", "lib"))]:
         del sys.modules[m]
+
+    # Modem 4G falso: publica sempre com sucesso e guarda os pontos enviados
+    publicados = []
+    modem_4g = types.ModuleType("core.modem_4g")
+
+    class Modem4G:
+        def __init__(self, ocioso=None, verbose=False):
+            pass
+
+        def iniciar(self):
+            return True
+
+        def publicar(self, pontos):
+            publicados.extend(pontos)
+            return len(pontos)
+
+    modem_4g.Modem4G = Modem4G
+    sys.modules["core.modem_4g"] = modem_4g
 
     pasta = tempfile.mkdtemp(prefix="coldtrace_")
     cwd = os.getcwd()
@@ -267,6 +293,14 @@ def rodar(titulo, perfil, duracao_s, esperados, lacunas_min=0, bloqueio_dht_ms=N
     print("Transbordos do FIFO: {} (mínimo esperado: {})".format(lacunas, lacunas_min))
     ok = obtidos == esperados and lacunas >= lacunas_min and (lacunas_min > 0 or lacunas == 0)
     ok = ok and len(linhas_temp) - 1 >= duracao_s // 10 - 1
+
+    # Telemetria: todo evento do CSV tem de ter sido publicado, com ts único
+    env_imp = [p for p in publicados if "evento" in p["values"]]
+    env_temp = [p for p in publicados if "temp_atual" in p["values"]]
+    obtidos_env = [(p["values"]["evento"], p["values"]["severidade"]) for p in env_imp]
+    ts_unicos = len({p["ts"] for p in env_imp}) == len(env_imp)
+    print("Publicados: {} pontos de temperatura | impactos {}".format(len(env_temp), obtidos_env))
+    ok = ok and obtidos_env == obtidos and ts_unicos and len(env_temp) > 0
     print("RESULTADO: {}\n".format("OK" if ok else "FALHOU"))
     return ok
 
@@ -274,9 +308,11 @@ def rodar(titulo, perfil, duracao_s, esperados, lacunas_min=0, bloqueio_dht_ms=N
 if __name__ == "__main__":
     # Boot ~0,6 s (wake do MPU + calibração); ciclos começam em ~0,6 s, 10,6 s, 20,6 s...
     # O DS18B20 bloqueia de ~20,6 s a ~21,4 s: a queda em 20,7 s cai nesse intervalo.
-    ok1 = rodar("INTEGRAÇÃO 1: queda de 1,2 m durante a conversão do DS18B20 + tombamento",
-                perfil_transporte(queda_inicio_s=20.7, tomb_inicio_s=45.0), duracao_s=60,
-                esperados=[("QUEDA", "GRAVE"), ("TOMBAMENTO", "GRAVE")])
+    # A batida de 5 g em 15 s gera um IMPACTO MODERADA: também tem de ser enviado.
+    ok1 = rodar("INTEGRAÇÃO 1: batida + queda de 1,2 m durante a conversão do DS18B20 + tombamento",
+                perfil_transporte(queda_inicio_s=20.7, tomb_inicio_s=45.0, batida_s=15.0),
+                duracao_s=60,
+                esperados=[("IMPACTO", "MODERADA"), ("QUEDA", "GRAVE"), ("TOMBAMENTO", "GRAVE")])
 
     # Bloqueio de 2,5 s no 3º ciclo (como um envio 4G): o FIFO (1,7 s) transborda.
     # O detector descarta o que estava em andamento e segue; a queda depois é detectada.

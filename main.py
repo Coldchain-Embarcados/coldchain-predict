@@ -40,6 +40,17 @@ def montar_ponto(ts_ms, temp, umid, res):
         values["umidade"] = umid
     return {"ts": ts_ms, "values": values}
 
+def limitar_buffer(buffer):
+    """Mantém no máximo BUFFER_MAX_PONTOS pontos. Descarta primeiro a leitura de
+    temperatura mais antiga; um evento de impacto só sai se não houver outra."""
+    while len(buffer) > config.BUFFER_MAX_PONTOS:
+        for i, p in enumerate(buffer):
+            if "evento" not in p["values"]:
+                buffer.pop(i)
+                break
+        else:
+            buffer.pop(0)
+
 def main():
     print("Iniciando Nó Sensor de Cadeia de Frio (ESP32-C3)...")
     sensores = SensorManager()
@@ -80,6 +91,7 @@ def main():
     ref_ts_ms = None                    # último timestamp válido do RTC (epoch ms)...
     ref_tick = None                     # ...e o ticks_ms em que foi lido, p/ estimar se o RTC falhar
     ultimo_envio = time.ticks_ms()
+    ultimo_ts_impacto = 0               # ts do último evento enfileirado (evita ts repetido)
 
     ciclo = 0
     while True:
@@ -132,8 +144,6 @@ def main():
 
             if ts_ms is not None:  # sem timestamp o ThingsBoard usaria a hora de chegada: não enviar
                 buffer.append(montar_ponto(ts_ms, temp, umid, res))
-                if len(buffer) > config.BUFFER_MAX_PONTOS:
-                    buffer.pop(0)  # descarta só o ponto mais antigo
             alerta = bool(res.get("alerta", False))
 
             print(f"[{ciclo:03d}] {ts} | Temp: {temp:.2f}°C | "
@@ -147,6 +157,30 @@ def main():
             #     acionar_modem_4g_stub(ts, res)
         else:
             print(f"[{ciclo:03d}] {ts} | Falha na leitura da temperatura. Tentando no próximo ciclo...")
+
+        # Eventos de impacto (todas as severidades) desde o último ciclo.
+        # Retirados aqui, antes do envio: os detectados durante o publicar()
+        # (o modem esvazia o FIFO nas esperas) ficam para o próximo ciclo.
+        for ts_ev, tick_ev, values in impactos.retirar_pendentes():
+            ts_ev_ms = None
+            if ts_ev is not None:
+                try:
+                    ts_ev_ms = ts_para_epoch_ms(ts_ev)
+                except (ValueError, OverflowError):
+                    ts_ev_ms = None
+            if ts_ev_ms is None and ref_ts_ms is not None:
+                ts_ev_ms = ref_ts_ms + time.ticks_diff(tick_ev, ref_tick)
+            if ts_ev_ms is None:
+                print(f"[{ciclo:03d}] AVISO: impacto sem timestamp, não enviado (fica no CSV)")
+                continue
+            # O RTC tem resolução de 1 s: dois eventos no mesmo segundo teriam o
+            # mesmo ts e o ThingsBoard guardaria só o último. Desempata em +1 ms.
+            if ts_ev_ms <= ultimo_ts_impacto:
+                ts_ev_ms = ultimo_ts_impacto + 1
+            ultimo_ts_impacto = ts_ev_ms
+            buffer.append({"ts": ts_ev_ms, "values": values})
+            alerta = alerta or values["alerta_impacto"]
+        limitar_buffer(buffer)
 
         # Por enquanto envia toda leitura. Para voltar a só alerta + heartbeat:
         # vencido = time.ticks_diff(time.ticks_ms(), ultimo_envio) >= config.HEARTBEAT_SEC * 1000

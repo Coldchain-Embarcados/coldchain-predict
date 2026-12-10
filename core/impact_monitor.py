@@ -8,6 +8,9 @@ LOTE_FIFO = 32  # amostras lidas do FIFO por transação I2C (limita a RAM usada
 # houver lote cheio depois disso, o sensor amostra mais rápido que o esperado e o
 # laço nunca terminaria. O teto garante que o boot e o ciclo não travem.
 MAX_LOTES = 8
+# Eventos aguardando o main.py juntá-los ao buffer de envio (esvaziado a cada
+# ciclo; o teto só protege a RAM se o main parar de retirar).
+MAX_PENDENTES = 20
 
 
 def _detalhes(e):
@@ -52,6 +55,7 @@ class ImpactMonitor:
         )
         self.amostras = 0      # amostras processadas desde o último resumo()
         self.eventos = 0       # eventos desde o último resumo()
+        self.pendentes = []    # (ts do RTC ou None, ticks_ms, values) a enviar
         sensores.iniciar_fifo_acelerometro(config.IMPACT_SAMPLE_HZ)
 
     def calibrar(self, duracao_ms=500):
@@ -133,10 +137,16 @@ class ImpactMonitor:
 
         print("[IMPACTO] {} | {} {} | {}".format(ts, e["tipo"], e["severidade"], _detalhes(e)))
 
-        # Mesma política da temperatura: só eventos GRAVE ligariam o 4G.
-        # Envio pendente até core/modem_4g.py ser implementado.
-        if e["alerta"]:
-            print("!" * 60)
-            print("[GATILHO 4G - IMPACTO] {} -> {}".format(ts, e["tipo"]))
-            print("Payload p/ envio: {}".format(para_telemetria(e)))
-            print("!" * 60)
+        # Todo evento (LEVE, MODERADA ou GRAVE) vai para a telemetria; o main.py
+        # retira com retirar_pendentes() e junta ao buffer da temperatura.
+        if len(self.pendentes) >= MAX_PENDENTES:
+            self.pendentes.pop(0)
+            print("[IMPACTO] AVISO: fila de envio cheia, evento mais antigo descartado")
+        self.pendentes.append((ts, time.ticks_ms(), para_telemetria(e)))
+
+    def retirar_pendentes(self):
+        """Devolve e esvazia a lista de eventos a enviar: (ts, ticks_ms, values).
+        ts é a string do RTC ("YYYY-MM-DD HH:MM:SS") ou None se o RTC falhou."""
+        p = self.pendentes
+        self.pendentes = []
+        return p

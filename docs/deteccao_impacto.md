@@ -15,7 +15,7 @@ O módulo [`core/impact.py`](../core/impact.py) analisa as leituras do acelerôm
 | `IMPACTO` | batida sem queda livre (empilhadeira, outra carga) | `MODERADA` (≥ 3 g) ou `GRAVE` (≥ 10 g ou sensor saturado) |
 | `TOMBAMENTO` | caixa inclinada mais de 60° por pelo menos 2 s | `GRAVE` |
 
-Todo evento tem o campo `alerta`, que é `True` só quando a severidade é `GRAVE`. Nesse caso o aparelho envia o alerta pelo 4G na hora. Os outros eventos ficam no log local. Um alerta indica que a caixa **precisa ser inspecionada**, e não que ela foi danificada.
+Todo evento tem o campo `alerta`, que é `True` só quando a severidade é `GRAVE`. Todos os eventos, de qualquer severidade, são gravados no log local e enviados ao ThingsBoard junto com as leituras de temperatura, no ciclo seguinte à detecção (até `SAMPLE_INTERVAL_SEC` de atraso). O campo vai na telemetria como `alerta_impacto`. Um alerta indica que a caixa **precisa ser inspecionada**, e não que ela foi danificada.
 
 ## Parâmetros
 
@@ -102,7 +102,7 @@ O `ImpactDetector` é lógica pura. Quem o alimenta na placa é o [`core/impact_
 MPU-6050 ──FIFO interno a 100 Hz (relógio do sensor, até 170 amostras ≈ 1,7 s)──▶ ImpactMonitor.atender()
                                                                                     │ ImpactDetector
                                                                                     ▼
-                                         log_impactos.csv  +  terminal  +  payload 4G (eventos GRAVE)
+                                         log_impactos.csv  +  terminal  +  buffer 4G (todos os eventos)
 ```
 
 - **Por que FIFO.** O detector mede o tempo contando amostras. O loop principal roda a cada `SAMPLE_INTERVAL_SEC` e fica ~750 ms parado na conversão do DS18B20. Ler o acelerômetro por polling deixaria buracos justamente nesse intervalo. Com o FIFO, o sensor amostra sozinho a taxa fixa, e o firmware só precisa esvaziá-lo antes que encha.
