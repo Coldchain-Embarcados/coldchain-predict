@@ -13,6 +13,19 @@ I2C_ADDR_RTC = 0x68       # DS3231 (endereço fixo)
 I2C_ADDR_MPU = 0x69       # MPU-6050 com AD0 em nível alto (0x68 colidiria com o RTC)
 MPU_ACCEL_RANGE_G = 16    # Fundo de escala do acelerômetro (deve bater com ImpactDetector.accel_range_g)
 
+# --- MÓDULO 4G (UART, comandos AT) + THINGSBOARD (MQTT) ---
+# Valores validados em bancada (codigos_testes_sensores/modulo_4g.py).
+MODEM_UART_ID = 1
+PIN_MODEM_TX = 7          # TX do ESP32 -> RX do modem
+PIN_MODEM_RX = 8          # RX do ESP32 <- TX do modem
+MODEM_BAUD = 115200
+MODEM_APN = "timbrasil.br"
+TB_HOST = "mqtt.thingsboard.cloud"
+TB_PORT = 1883            # MQTT sem TLS
+TB_TOKEN = "6oF0aF1ArEsNDw8oMt69"   # Access token do dispositivo no ThingsBoard
+TB_TOPIC = "v1/devices/me/telemetry"
+MQTT_CLIENT_ID = "esp32c3lte"
+
 # --- PARÂMETROS DA CARGA E DO MODELO ---
 TEMP_MIN = 2.0            # Limite inferior (°C)
 TEMP_MAX = 8.0            # Limite superior (°C)
@@ -28,8 +41,8 @@ CONDENSATION_MARGIN_C = 1.0    # Risco de condensação quando (T_carga - ponto 
 SAMPLE_INTERVAL_SEC = 10
 SAMPLE_INTERVAL_MIN = SAMPLE_INTERVAL_SEC / 60.0
 
-# Envio periódico mesmo sem alerta (fecha alarmes de temperatura e mostra que o nó está vivo).
-# Para a demo, 60 s. Em operação, algo como 600 a 900 s.
+# Envio: por enquanto TODA leitura é publicada (monitorar tudo no dashboard).
+# Para voltar a enviar só alertas + heartbeat, ver o bloco de envio no main.py.
 HEARTBEAT_SEC = 60
 # Teto de pontos guardados se o envio falhar (RAM do ESP32-C3). Ao passar, descarta o mais antigo.
 BUFFER_MAX_PONTOS = 50

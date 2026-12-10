@@ -3,6 +3,7 @@ import time
 
 import config
 from core.impact_monitor import ImpactMonitor
+from core.modem_4g import Modem4G
 from core.predictor import ColdChainPredictor
 from core.sensors import SensorManager
 from core.storage import LocalStorage
@@ -39,12 +40,6 @@ def montar_ponto(ts_ms, temp, umid, res):
         values["umidade"] = umid
     return {"ts": ts_ms, "values": values}
 
-def enviar_lote(pontos):
-    # PROVISÓRIO: trocar pela chamada do modem_4g quando estiver pronto.
-    # Deve devolver True só se o POST deu certo (senão o buffer é mantido).
-    print("[ENVIO] {} ponto(s)".format(len(pontos)))
-    return True
-
 def main():
     print("Iniciando Nó Sensor de Cadeia de Frio (ESP32-C3)...")
     sensores = SensorManager()
@@ -70,6 +65,13 @@ def main():
     print("[DBG] calibrar() retornou {} em {} ms".format(ok, time.ticks_diff(time.ticks_ms(), t0)))  # DBG
     if not ok:
         print("AVISO: FIFO do MPU-6050 sem amostras na calibração; confira o sensor.")
+
+    # Modem 4G: as esperas dos comandos AT esvaziam o FIFO do MPU-6050.
+    # Se a rede falhar aqui, segue medindo; publicar() tenta reconectar a cada ciclo.
+    modem = Modem4G(ocioso=impactos.atender)
+    print("Conectando 4G / ThingsBoard...")
+    if not modem.iniciar():
+        print("AVISO: sem 4G/MQTT no boot; os pontos ficam no buffer.")
 
     intervalo_ms = config.SAMPLE_INTERVAL_SEC * 1000
     proximo = time.ticks_ms()  # instante em que o ciclo atual deve começar
@@ -146,10 +148,14 @@ def main():
         else:
             print(f"[{ciclo:03d}] {ts} | Falha na leitura da temperatura. Tentando no próximo ciclo...")
 
-        vencido = time.ticks_diff(time.ticks_ms(), ultimo_envio) >= config.HEARTBEAT_SEC * 1000
-        if buffer and (alerta or vencido):
-            if enviar_lote(buffer):
-                buffer = []
+        # Por enquanto envia toda leitura. Para voltar a só alerta + heartbeat:
+        # vencido = time.ticks_diff(time.ticks_ms(), ultimo_envio) >= config.HEARTBEAT_SEC * 1000
+        # if buffer and (alerta or vencido):
+        if buffer:
+            n = modem.publicar(buffer)
+            print(f"[{ciclo:03d}] [4G] {n}/{len(buffer)} ponto(s) enviados")
+            if n:
+                buffer = buffer[n:]
                 ultimo_envio = time.ticks_ms()
 
         gc.collect()  # Limpa memória RAM do microcontrolador
